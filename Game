@@ -1,0 +1,125 @@
+// ========================= // PLAYER MOVEMENT (PlayerController.cs) // ========================= using UnityEngine; using Unity.Netcode;
+
+public class PlayerController : NetworkBehaviour { public float moveSpeed = 5f; public CharacterController controller; public Camera playerCamera;
+
+void Start() {
+    if (!IsOwner) {
+        playerCamera.gameObject.SetActive(false);
+        enabled = false;
+    }
+}
+
+void Update() {
+    float h = Input.GetAxis("Horizontal");
+    float v = Input.GetAxis("Vertical");
+    Vector3 move = transform.right * h + transform.forward * v;
+    controller.Move(move * moveSpeed * Time.deltaTime);
+}
+
+}
+
+// ========================= // BLOCK PLACEMENT & BREAKING (BlockPlacer.cs) // ========================= using UnityEngine; using Unity.Netcode;
+
+public class BlockPlacer : NetworkBehaviour { public GameObject blockPrefab; public float range = 5f;
+
+void Update() {
+    if (!IsOwner) return;
+
+    if (Input.GetMouseButtonDown(0)) {
+        TryBreakBlock();
+    } else if (Input.GetMouseButtonDown(1)) {
+        TryPlaceBlock();
+    }
+}
+
+void TryBreakBlock() {
+    if (Physics.Raycast(Camera.main.ScreenPointToRay(Input.mousePosition), out RaycastHit hit, range)) {
+        if (hit.collider.CompareTag("Block")) {
+            DestroyBlockServerRpc(hit.collider.gameObject.GetComponent<NetworkObject>().NetworkObjectId);
+        }
+    }
+}
+
+void TryPlaceBlock() {
+    if (Physics.Raycast(Camera.main.ScreenPointToRay(Input.mousePosition), out RaycastHit hit, range)) {
+        Vector3 placePos = hit.point + hit.normal / 2f;
+        placePos = RoundToGrid(placePos);
+        PlaceBlockServerRpc(placePos);
+    }
+}
+
+Vector3 RoundToGrid(Vector3 pos) {
+    return new Vector3(Mathf.Round(pos.x), Mathf.Round(pos.y), Mathf.Round(pos.z));
+}
+
+[ServerRpc]
+void PlaceBlockServerRpc(Vector3 position) {
+    GameObject block = Instantiate(blockPrefab, position, Quaternion.identity);
+    block.GetComponent<NetworkObject>().Spawn();
+}
+
+[ServerRpc]
+void DestroyBlockServerRpc(ulong netId) {
+    NetworkManager.Singleton.SpawnManager.SpawnedObjects[netId].Despawn(true);
+}
+
+}
+
+// ========================= // NETWORK MANAGER SETUP (NetworkManagerSetup.cs) // ========================= using UnityEngine; using Unity.Netcode;
+
+public class NetworkManagerSetup : MonoBehaviour { void Start() { if (!NetworkManager.Singleton.IsClient && !NetworkManager.Singleton.IsServer) { NetworkManager.Singleton.StartHost(); // Change as needed } } }
+
+// ========================= // FINAL BOSS CONTROLLER (BossController.cs) // ========================= using UnityEngine; using Unity.Netcode;
+
+public class BossController : NetworkBehaviour { public int maxHealth = 500; private int currentHealth; public GameObject mummyPrefab; public Transform[] summonPoints; public GameObject sandBlast;
+
+private float attackCooldown = 3f;
+private float lastAttackTime;
+
+void Start() {
+    currentHealth = maxHealth;
+}
+
+void Update() {
+    if (!IsServer) return;
+
+    if (Time.time - lastAttackTime > attackCooldown) {
+        lastAttackTime = Time.time;
+        PerformAttack();
+    }
+}
+
+void PerformAttack() {
+    int attack = Random.Range(0, 2);
+    if (attack == 0) {
+        SummonMinions();
+    } else {
+        CastSandBlast();
+    }
+}
+
+void SummonMinions() {
+    foreach (Transform point in summonPoints) {
+        GameObject mummy = Instantiate(mummyPrefab, point.position, Quaternion.identity);
+        mummy.GetComponent<NetworkObject>().Spawn();
+    }
+}
+
+void CastSandBlast() {
+    Instantiate(sandBlast, transform.position + transform.forward * 2f, Quaternion.identity);
+}
+
+[ServerRpc]
+public void TakeDamageServerRpc(int damage) {
+    currentHealth -= damage;
+    if (currentHealth <= 0) {
+        Die();
+    }
+}
+
+void Die() {
+    GetComponent<NetworkObject>().Despawn();
+    // Add reward logic here
+}
+
+}
